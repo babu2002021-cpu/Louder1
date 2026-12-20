@@ -1,0 +1,64 @@
+name: Build Louder APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project (first run only)
+        run: |
+          if [ ! -f pubspec.yaml ] && [ -f louder-flutter.zip ]; then
+            unzip -q louder-flutter.zip
+            cp -r louder/. .
+            rm -rf louder louder-flutter.zip
+            echo "FIRST_RUN=1" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Create Android files (first run only)
+        run: |
+          if [ ! -d android ]; then
+            mkdir /tmp/bak && cp -r lib pubspec.yaml README.md /tmp/bak/
+            flutter create . --platforms=android --org com.louder --project-name louder
+            rm -rf lib test && cp -r /tmp/bak/lib lib
+            cp /tmp/bak/pubspec.yaml pubspec.yaml
+            M=android/app/src/main/AndroidManifest.xml
+            sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android">|&\n    <uses-permission android:name="android.permission.INTERNET"/>|' $M
+            sed -i 's|android:label="louder"|android:label="Louder"|' $M
+          fi
+
+      - run: flutter pub get
+
+      - name: Save project files to repo (first run only)
+        if: env.FIRST_RUN == '1'
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Add Louder Flutter project"
+          git push
+
+      - run: flutter build apk --release
+      - run: cp build/app/outputs/flutter-apk/app-release.apk louder.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Louder build ${{ github.run_number }}
+          files: louder.apk
